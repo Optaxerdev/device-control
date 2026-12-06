@@ -14,6 +14,8 @@ const ACTIONS = [
   { id: "logoff",          label: "Log off",   confirm: true },
   { id: "hibernate",       label: "Hibernate", confirm: true },
   { id: "cancel_shutdown", label: "Cancel shutdown" },
+  { id: "restart_autologin",  label: "Restart + login",  confirm: true, danger: true, autologin: true },
+  { id: "shutdown_autologin", label: "Shut down + login next start", confirm: true, danger: true, autologin: true },
 ];
 const ACTION_LABEL = Object.fromEntries(ACTIONS.map((a) => [a.id, a.label]));
 
@@ -251,12 +253,15 @@ function renderDevices(devices, commands) {
         s.local_ip && el("span", { text: `IP ${s.local_ip}` }),
         s.uptime_hours != null && el("span", { text: `Up ${s.uptime_hours}h` }),
         s.users && el("span", { text: s.users.length ? `User: ${s.users.join(", ")}` : "No one logged in" }),
-        s.agent_version && el("span", { text: `Agent ${s.agent_version}` })),
+        s.agent_version && el("span", { text: `Agent ${s.agent_version}` }),
+        s.autologin && el("span", { text: s.autologin_armed ? "Auto-login: armed for next start"
+          : s.autologin === "ready" ? "Auto-login: ready" : "Auto-login: not set up" })),
       el("div", { class: "actions" },
         ACTIONS.map((a) => el("button", {
           class: `btn ${a.danger ? "danger" : ""}`,
-          disabled: !on,
-          title: on ? "" : "Device is offline",
+          disabled: !on || (a.autologin && s.autologin !== "ready"),
+          title: !on ? "Device is offline"
+            : a.autologin && s.autologin !== "ready" ? "Set up auto-login on this PC first (see README)" : "",
           onclick: () => sendCommand(d, a),
         }, a.label))),
       hist.length ? el("ul", { class: "history" }, hist.map((c) => el("li", {},
@@ -293,7 +298,11 @@ function renderAudit(rows, devices) {
 async function sendCommand(device, action) {
   if (action.confirm) {
     const ok = await confirmBox(`${action.label} "${device.name}"?`,
-      action.id === "shutdown" || action.id === "restart"
+      action.id === "restart_autologin"
+        ? `The PC will restart in 10 seconds and then log into Windows by itself (one time only). Unsaved work may be lost. "Cancel shutdown" stops it.`
+      : action.id === "shutdown_autologin"
+        ? `The PC will shut down in 10 seconds. The NEXT time it is turned on, it will log into Windows by itself (one time only). "Cancel shutdown" stops it.`
+      : action.id === "shutdown" || action.id === "restart"
         ? `The PC will ${action.label.toLowerCase()} in 10 seconds. Unsaved work on it may be lost. You can still press "Cancel shutdown" during those 10 seconds.`
         : `This will ${action.label.toLowerCase()} the device now.`,
       action.label, action.danger);
