@@ -8,6 +8,7 @@ const REFRESH_MS = 4000;
 
 const ACTIONS = [
   { id: "lock",            label: "Lock" },
+  { id: "close_apps",      label: "Close all apps", confirm: true, danger: true },
   { id: "sleep",           label: "Sleep",     confirm: true },
   { id: "restart",         label: "Restart",   confirm: true, danger: true },
   { id: "shutdown",        label: "Shut down", confirm: true, danger: true },
@@ -250,7 +251,6 @@ function renderDevices(devices, commands) {
         statBar("Disk", s.disk_percent, s.disk_free_gb != null ? ` · ${s.disk_free_gb} GB free` : ""),
         battery),
       el("div", { class: "meta" },
-        s.local_ip && el("span", { text: `IP ${s.local_ip}` }),
         s.uptime_hours != null && el("span", { text: `Up ${s.uptime_hours}h` }),
         s.users && el("span", { text: s.users.length ? `User: ${s.users.join(", ")}` : "No one logged in" }),
         s.agent_version && el("span", { text: `Agent ${s.agent_version}` }),
@@ -280,6 +280,7 @@ const EVENT_TEXT = {
   command_sent: (x) => `Sent "${ACTION_LABEL[x.action] || x.action}"`,
   command_done: (x) => `"${ACTION_LABEL[x.action] || x.action}" done${x.result && x.result !== "executing" ? `: ${x.result}` : ""}`,
   command_failed: (x) => `"${ACTION_LABEL[x.action] || x.action}" failed: ${x.result || ""}`,
+  device_started: (x) => `🟢 Started up${x.boot_time ? ` (powered on ${fmtTime(x.boot_time)})` : ""}${x.user ? ` · ${x.user} logged in` : ""}`,
   device_registered: () => "Device added",
   token_rotated: () => "Device token replaced",
 };
@@ -298,7 +299,9 @@ function renderAudit(rows, devices) {
 async function sendCommand(device, action) {
   if (action.confirm) {
     const ok = await confirmBox(`${action.label} "${device.name}"?`,
-      action.id === "restart_autologin"
+      action.id === "close_apps"
+        ? `Every open app on this PC will be asked to close. After 10 seconds, any that are still open (for example, waiting on "Save changes?") are force-closed and unsaved work in them is lost.`
+      : action.id === "restart_autologin"
         ? `The PC will restart in 10 seconds and then log into Windows by itself (one time only). Unsaved work may be lost. "Cancel shutdown" stops it.`
       : action.id === "shutdown_autologin"
         ? `The PC will shut down in 10 seconds. The NEXT time it is turned on, it will log into Windows by itself (one time only). "Cancel shutdown" stops it.`
