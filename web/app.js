@@ -256,6 +256,10 @@ function renderDevices(devices, commands) {
         s.agent_version && el("span", { text: `Agent ${s.agent_version}` }),
         s.autologin && el("span", { text: s.autologin_armed ? "Auto-login: armed for next start"
           : s.autologin === "ready" ? "Auto-login: ready" : "Auto-login: not set up" })),
+      on && Array.isArray(s.apps) ? el("div", { class: "meta" },
+        el("span", { text: s.apps.length
+          ? `Open apps: ${s.apps.map((a) => a.windows > 1 ? `${a.name} (${a.windows})` : a.name).join(", ")}`
+          : (s.users && s.users.length ? "Open apps: none" : "") })) : null,
       el("div", { class: "actions" },
         ACTIONS.map((a) => el("button", {
           class: `btn ${a.danger ? "danger" : ""}`,
@@ -280,7 +284,8 @@ const EVENT_TEXT = {
   command_sent: (x) => `Sent "${ACTION_LABEL[x.action] || x.action}"`,
   command_done: (x) => `"${ACTION_LABEL[x.action] || x.action}" done${x.result && x.result !== "executing" ? `: ${x.result}` : ""}`,
   command_failed: (x) => `"${ACTION_LABEL[x.action] || x.action}" failed: ${x.result || ""}`,
-  device_started: (x) => `🟢 Started up${x.boot_time ? ` (powered on ${fmtTime(x.boot_time)})` : ""}${x.user ? ` · ${x.user} logged in` : ""}`,
+  device_online: (x) => `🟢 Came online (${x.reason || "back"}${x.offline_minutes ? `, offline ${x.offline_minutes} min` : ""})`,
+  device_started: (x) => `🟢 Came online: started up${x.boot_time ? ` (powered on ${fmtTime(x.boot_time)})` : ""}${x.user ? ` · ${x.user} logged in` : ""}`,
   device_registered: () => "Device added",
   token_rotated: () => "Device token replaced",
 };
