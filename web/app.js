@@ -9,6 +9,7 @@ const REFRESH_MS = 4000;
 const ACTIONS = [
   { id: "lock",            label: "Lock" },
   { id: "close_apps",      label: "Close all apps", confirm: true, danger: true },
+  { id: "message",         label: "Send message", prompt: true },
   { id: "sleep",           label: "Sleep",     confirm: true },
   { id: "restart",         label: "Restart",   confirm: true, danger: true },
   { id: "shutdown",        label: "Shut down", confirm: true, danger: true },
@@ -18,7 +19,10 @@ const ACTIONS = [
   { id: "restart_autologin",  label: "Restart + login",  confirm: true, danger: true, autologin: true },
   { id: "shutdown_autologin", label: "Shut down + login next start", confirm: true, danger: true, autologin: true },
 ];
-const ACTION_LABEL = Object.fromEntries(ACTIONS.map((a) => [a.id, a.label]));
+const ACTION_LABEL = {
+  ...Object.fromEntries(ACTIONS.map((a) => [a.id, a.label])),
+  minimize_app: "Minimize", close_app: "Close app",
+};
 
 let sb = null;
 let refreshTimer = null;
@@ -94,8 +98,8 @@ function confirmBox(title, text, okLabel = "Confirm", danger = false) {
   ]);
 }
 
-function promptBox(title, label, initial = "") {
-  const input = el("input", { type: "text", maxlength: "60", value: initial });
+function promptBox(title, label, initial = "", maxLength = 60) {
+  const input = el("input", { type: "text", maxlength: String(maxLength), value: initial });
   setTimeout(() => input.focus(), 50);
   return modal(title, el("label", {}, label, input), [
     { label: "Cancel", value: false, class: "ghost" },
@@ -189,7 +193,7 @@ function stopRefresh() { clearInterval(refreshTimer); refreshTimer = null; }
 async function refresh() {
   const [devRes, cmdRes, auditRes] = await Promise.all([
     sb.from("devices").select("id,name,hostname,os,last_seen,status,created_at").order("created_at"),
-    sb.from("commands").select("id,device_id,action,status,result,created_at").order("id", { ascending: false }).limit(100),
+    sb.from("commands").select("id,device_id,action,payload,status,result,created_at").order("id", { ascending: false }).limit(100),
     sb.from("audit_log").select("id,device_id,event,detail,created_at").order("id", { ascending: false }).limit(40),
   ]);
   const err = devRes.error || cmdRes.error || auditRes.error;
@@ -256,10 +260,15 @@ function renderDevices(devices, commands) {
         s.agent_version && el("span", { text: `Agent ${s.agent_version}` }),
         s.autologin && el("span", { text: s.autologin_armed ? "Auto-login: armed for next start"
           : s.autologin === "ready" ? "Auto-login: ready" : "Auto-login: not set up" })),
-      on && Array.isArray(s.apps) ? el("div", { class: "meta" },
-        el("span", { text: s.apps.length
-          ? `Open apps: ${s.apps.map((a) => a.windows > 1 ? `${a.name} (${a.windows})` : a.name).join(", ")}`
-          : (s.users && s.users.length ? "Open apps: none" : "") })) : null,
+      on && Array.isArray(s.apps) ? el("div", {},
+        el("div", { class: "stat-label", text: s.apps.length ? `Open apps (${s.apps.length})` : "Open apps: none" }),
+        s.apps.length ? el("ul", { class: "history" }, s.apps.map((a) => el("li", {},
+          el("span", { text: a.windows > 1 ? `${a.name} (${a.windows} windows)` : a.name }),
+          el("span", {},
+            el("button", { class: "btn link", title: `Minimize ${a.name}`,
+              onclick: () => sendCommand(d, { id: "minimize_app", label: `Minimize ${a.name}` }, { app: a.name }) }, "Minimize"),
+            el("button", { class: "btn link", title: `Close ${a.name}`,
+              onclick: () => sendCommand(d, { id: "close_app", label: `Close ${a.name}`, confirm: true, danger: true }, { app: a.name }) }, "Close"))))) : null) : null,
       el("div", { class: "actions" },
         ACTIONS.map((a) => el("button", {
           class: `btn ${a.danger ? "danger" : ""}`,
@@ -269,7 +278,7 @@ function renderDevices(devices, commands) {
           onclick: () => sendCommand(d, a),
         }, a.label))),
       hist.length ? el("ul", { class: "history" }, hist.map((c) => el("li", {},
-        el("span", { text: `${ACTION_LABEL[c.action] || c.action} · ${timeAgo(c.created_at)}` }),
+        el("span", { text: `${ACTION_LABEL[c.action] || c.action}${c.payload?.app ? ` ${c.payload.app}` : ""} · ${timeAgo(c.created_at)}` }),
         el("span", { class: `st ${c.status}`, title: c.result || "", text: c.status })))) : null,
       el("div", { class: "device-foot" },
         el("span", { class: "muted small", text: `Last seen ${timeAgo(d.last_seen)}` }),
@@ -281,7 +290,7 @@ function renderDevices(devices, commands) {
 }
 
 const EVENT_TEXT = {
-  command_sent: (x) => `Sent "${ACTION_LABEL[x.action] || x.action}"`,
+  command_sent: (x) => `Sent "${ACTION_LABEL[x.action] || x.action}${x.app ? ` ${x.app}` : ""}"`,
   command_done: (x) => `"${ACTION_LABEL[x.action] || x.action}" done${x.result && x.result !== "executing" ? `: ${x.result}` : ""}`,
   command_failed: (x) => `"${ACTION_LABEL[x.action] || x.action}" failed: ${x.result || ""}`,
   device_online: (x) => `🟢 Came online (${x.reason || "back"}${x.offline_minutes ? `, offline ${x.offline_minutes} min` : ""})`,
@@ -301,10 +310,17 @@ function renderAudit(rows, devices) {
 // ---------------------------------------------------------------------------
 // Actions
 // ---------------------------------------------------------------------------
-async function sendCommand(device, action) {
+async function sendCommand(device, action, payload = null) {
+  if (action.prompt) {
+    const text = await promptBox(`Message to "${device.name}"`, "This text pops up on the PC's screen", "", 500);
+    if (!text) return;
+    payload = { text };
+  }
   if (action.confirm) {
     const ok = await confirmBox(`${action.label} "${device.name}"?`,
-      action.id === "close_apps"
+      action.id === "close_app"
+        ? `${payload?.app} will be asked to close. If it's still open after 10 seconds (for example, waiting on "Save changes?"), it is force-closed and unsaved work in it is lost.`
+      : action.id === "close_apps"
         ? `Every open app on this PC will be asked to close. After 10 seconds, any that are still open (for example, waiting on "Save changes?") are force-closed and unsaved work in them is lost.`
       : action.id === "restart_autologin"
         ? `The PC will restart in 10 seconds and then log into Windows by itself (one time only). Unsaved work may be lost. "Cancel shutdown" stops it.`
@@ -316,7 +332,9 @@ async function sendCommand(device, action) {
       action.label, action.danger);
     if (!ok) return;
   }
-  const { error } = await sb.from("commands").insert({ device_id: device.id, action: action.id });
+  const row = { device_id: device.id, action: action.id };
+  if (payload) row.payload = payload;
+  const { error } = await sb.from("commands").insert(row);
   if (error) { toast(`Failed: ${error.message}`); return; }
   toast(`"${action.label}" sent to ${device.name}`);
   refresh();
